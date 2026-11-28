@@ -78,7 +78,7 @@ setTimeout(function(){if(!window.__ok)__diag(window.__stage?('Se quedó en: '+wi
 </script>
 <script>
 // Busca versión nueva y recarga sola (evita que el teléfono muestre una copia vieja)
-window.APP_VERSION = '202611260707';
+window.APP_VERSION = '202611280310';
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
@@ -96,7 +96,7 @@ window.APP_VERSION = '202611260707';
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, collection, query, where, runTransaction, serverTimestamp, writeBatch, deleteDoc, increment } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { r2, todayStr, daysBetween, addMonths, loanStatus, applyPayment, buildSchedule, FREQ, waiveMora, postponeCuotas, extendReditos, validCedula, PAY_FIELDS, PAY_MODES, ratePerCuota, monthlyToPeriod, termEnd, termMonthsOf, termLabel, cuotasUntil, weekRange, weekDue, addDays, nextReditoDue, nextPayment } from "./loancalc.js?v=202611260707";
+import { r2, todayStr, daysBetween, addMonths, loanStatus, applyPayment, buildSchedule, FREQ, waiveMora, postponeCuotas, extendReditos, validCedula, PAY_FIELDS, PAY_MODES, ratePerCuota, monthlyToPeriod, termEnd, termMonthsOf, termLabel, cuotasUntil, weekRange, weekDue, addDays, nextReditoDue, nextPayment } from "./loancalc.js?v=202611280310";
 
 const firebaseConfig = {
   apiKey: "AIzaSyA5CFaY8Gsx3YlWf4UzVYFDxGHq66flRVU",
@@ -610,7 +610,7 @@ async function openLoan(id) {
     <div class="card">
       <div class="row"><span class="mute">Prestado</span><b>${money(L.principal)} · ${fdate(L.startDate)}</b></div>
       <div class="row"><span class="mute">Tipo</span><b>${esc(typeLabel(L))}</b></div>
-      ${isC ? `<div class="row"><span class="mute">Tasa</span><b>${pct(L.ratePeriod)} por cuota (${L.method === 'frances' ? 'francés' : 'plano'})</b></div>
+      ${isC ? `<div class="row"><span class="mute">Tasa</span><b>${pct(L.ratePeriod)} por cuota (${L.method === 'frances' ? 'francés' : L.method === 'san' ? 'tipo san' : 'plano'})</b></div>
         <div class="row"><span class="mute">Cuotas pagadas</span><b>${st.paidCount} de ${L.schedule.length}</b></div>
         ${L.renewAt ? `<div class="row"><span class="mute">Reenganche</span><b style="color:${canRenew ? 'var(--green)' : 'inherit'}">${canRenew ? 'Disponible ahora' : `desde la cuota ${L.renewAt}`}</b></div>` : ''}
         <div class="row"><span class="mute">Vencido hoy</span><b style="color:var(--red)">${money(st.overdue)}</b></div>
@@ -1246,7 +1246,7 @@ function loanForm(c, opts = {}) {
         <div><label>Número de cuotas</label><input id="lnn" type="number" inputmode="numeric" value="4" min="1"></div>
         <div><label>Interés</label><select id="lim"><option value="total" selected>% total del préstamo</option><option value="mensual">% mensual</option><option value="cuota">% por cuota</option></select></div>
         <div><label>Porcentaje (%)</label><input id="lrp" type="number" inputmode="decimal" step="0.1" value="${DEFPCT}"></div>
-        <div><label>Método</label><select id="lme"><option value="plano">Fijo (prestamista)</option><option value="frances">Francés (banco)</option></select></div>
+        <div><label>Método</label><select id="lme"><option value="san" selected>Tipo san (última cuota = ganancia)</option><option value="plano">Fijo parejo</option><option value="frances">Francés (banco)</option></select></div>
       </div>
       <label>Reenganche permitido desde la cuota # (opcional)</label><input id="lrn" type="number" inputmode="numeric" min="1" placeholder="Ej. 11">
       <label id="lsunw" style="display:flex;gap:8px;align-items:center;margin-bottom:8px" hidden><input type="checkbox" id="lsun" style="width:auto;margin:0" checked> No cobrar los domingos</label>
@@ -1333,7 +1333,8 @@ function loanForm(c, opts = {}) {
     out.innerHTML = `${cashLine}Cuota: <b>${money(sc[0].amount)}</b> ${FREQ[p.freq].toLowerCase()}${p.method === 'frances' ? ' (la última puede variar)' : ''}<br>
       Total a pagar: <b>${money(total)}</b> · Ganancia: <b style="color:var(--green)">${money(total - p.principal + p.fee)}</b>${p.fee ? ' (incluye contrato)' : ''}<br>
       ${p.renewAt ? `Reenganche desde la cuota ${p.renewAt}<br>` : ''}
-      Primera cuota: ${fdate(sc[0].due)} · Última: ${fdate(sc[sc.length - 1].due)}
+      Primera cuota: ${fdate(sc[0].due)} · Última: ${fdate(sc[sc.length - 1].due)}<br>
+      ${p.method === 'san' && sc.length > 1 ? (sc[sc.length - 1].capital === 0 ? `Capital recuperado en la cuota ${sc.length - 1}. <b>La última cuota (${money(sc[sc.length - 1].amount)}) es ganancia completa.</b>` : `Con tan pocas cuotas, primero se recupera el capital y lo demás es ganancia.`) : ''}
       <details style="margin-top:6px"><summary>Ver calendario</summary>${scheduleTable({ schedule: sc }, '0000-00-00')}</details>`;
   };
   sh.querySelectorAll('[data-term]').forEach(b => b.onclick = () => {
@@ -1345,7 +1346,7 @@ function loanForm(c, opts = {}) {
     const n = parseInt(b.dataset.tpl, 10);
     type = 'cuotas'; sh.querySelectorAll('[data-t]').forEach(x => x.classList.toggle('on', x.dataset.t === 'cuotas'));
     termOther = false; term = { u: 'sem', n }; markMonths();
-    $s('#lfq').value = 'semanal'; $s('#lnn').value = n; $s('#lim').value = 'total'; $s('#lrp').value = DEFPCT; $s('#lme').value = 'plano';
+    $s('#lfq').value = 'semanal'; $s('#lnn').value = n; $s('#lim').value = 'total'; $s('#lrp').value = DEFPCT; $s('#lme').value = 'san';
     $s('#lrn').value = n === 13 ? 11 : 8;
     sh.querySelectorAll('[data-tpl]').forEach(x => x.classList.toggle('on', x === b)); prev();
   });

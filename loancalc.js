@@ -47,6 +47,20 @@ export function buildSchedule({ principal, rate, n, freq, method = 'plano', star
   principal = r2(principal); n = Math.max(1, Math.floor(n));
   const dates = dueDates(start, freq, n, skipSundays);
   const rows = [];
+  if (method === 'san' && n >= 2) {
+    // Todas las cuotas iguales; las primeras n-1 pagan capital + parte del interés, la última es ganancia completa
+    const total = r2(principal * (1 + rate * n)), A = r2(total / n), capEach = r2(principal / (n - 1));
+    let capLeft = principal, paidSoFar = 0;
+    for (let i = 0; i < n; i++) {
+      const last = i === n - 1;
+      const amount = last ? r2(total - paidSoFar) : A;
+      // Si la cuota no alcanza para capital + interés (pocas cuotas), primero se recupera el capital
+      const capital = A < capEach ? r2(Math.min(amount, capLeft)) : last ? 0 : (i === n - 2 ? r2(capLeft) : capEach);
+      capLeft = r2(capLeft - capital); paidSoFar = r2(paidSoFar + amount);
+      rows.push({ n: i + 1, due: dates[i], interest: r2(amount - capital), capital, amount, paid: 0 });
+    }
+    return rows;
+  }
   if (method === 'frances' && rate > 0) {
     const pay = principal * rate / (1 - Math.pow(1 + rate, -n));
     let bal = principal;
