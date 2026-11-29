@@ -78,7 +78,7 @@ setTimeout(function(){if(!window.__ok)__diag(window.__stage?('Se quedó en: '+wi
 </script>
 <script>
 // Busca versión nueva y recarga sola (evita que el teléfono muestre una copia vieja)
-window.APP_VERSION = '202611280310';
+window.APP_VERSION = '202611291644';
 (function () {
   function check() {
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => {
@@ -96,7 +96,7 @@ window.APP_VERSION = '202611280310';
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, collection, query, where, runTransaction, serverTimestamp, writeBatch, deleteDoc, increment } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { r2, todayStr, daysBetween, addMonths, loanStatus, applyPayment, buildSchedule, FREQ, waiveMora, postponeCuotas, extendReditos, validCedula, PAY_FIELDS, PAY_MODES, ratePerCuota, monthlyToPeriod, termEnd, termMonthsOf, termLabel, cuotasUntil, weekRange, weekDue, addDays, nextReditoDue, nextPayment } from "./loancalc.js?v=202611280310";
+import { r2, todayStr, daysBetween, addMonths, loanStatus, applyPayment, buildSchedule, FREQ, waiveMora, postponeCuotas, extendReditos, validCedula, PAY_FIELDS, PAY_MODES, ratePerCuota, monthlyToPeriod, termEnd, termMonthsOf, termLabel, cuotasUntil, weekRange, weekDue, addDays, nextReditoDue, nextPayment } from "./loancalc.js?v=202611291644";
 
 const firebaseConfig = {
   apiKey: "AIzaSyA5CFaY8Gsx3YlWf4UzVYFDxGHq66flRVU",
@@ -589,7 +589,40 @@ function scheduleTable(L, asOf = todayStr()) {
     }).join('')}</table>`;
 }
 
-async function openLoan(id) {
+// ---------- mensajes del préstamo ----------
+function loanDetailsMessage(L) {
+  const isC = L.type === 'cuotas';
+  const lines = [`Hola ${L.clientName}, le saluda ${settings.businessName}.`, `Su préstamo fue ${L.renewedFrom ? 'renovado (reenganche)' : 'aprobado'} ✅`, ''];
+  lines.push(`Monto del préstamo: *${money(L.principal)}*`);
+  if (L.renewedFrom && L.carriedOver) lines.push(`Se descontó lo que debía del préstamo anterior: ${money(L.carriedOver)} (ese préstamo queda SALDADO)`);
+  if (L.fee) lines.push(`Gasto de contrato: ${money(L.fee)}`);
+  if (L.renewedFrom || L.fee) lines.push(`Recibió en mano: *${money(L.cashGiven ?? L.principal)}*`);
+  lines.push('');
+  if (isC) {
+    const sc = L.schedule, total = r2(sc.reduce((t, x) => t + x.amount, 0));
+    lines.push(`Pagos: *${sc.length} cuotas ${(FREQ[L.freq] || '').toLowerCase()}es de ${money(sc[0].amount)}*${L.skipSundays ? ' (sin domingos)' : ''}`);
+    lines.push(`Primer pago: ${dayName(sc[0].due)} ${fdate(sc[0].due)}`);
+    lines.push(`Último pago: ${dayName(sc[sc.length - 1].due)} ${fdate(sc[sc.length - 1].due)}`);
+    lines.push(`Total a pagar: *${money(total)}*`);
+  } else {
+    lines.push(`Rédito: ${pct(L.rateWeekly)} semanal = *${money(L.capitalBalance * L.rateWeekly)} cada semana*`);
+    lines.push(`Primer rédito vence: ${dayName(nextReditoDue(L, L.startDate))} ${fdate(nextReditoDue(L, L.startDate))} (y luego cada 7 días)`);
+    lines.push(`El rédito es solo interés: el capital de ${money(L.capitalBalance)} se devuelve aparte${L.maturityDate ? `, a más tardar el ${fdate(L.maturityDate)}` : ''}.`);
+  }
+  lines.push('', 'Cada pago lleva su recibo. ¡Gracias por su confianza!');
+  return lines.join('\n');
+}
+function settledMessage(L) {
+  const paid = r2((L.totalCapitalPaid || 0) + (L.totalInterestPaid || 0) + (L.totalMoraPaid || 0));
+  const lines = [`Hola ${L.clientName}, le saluda ${settings.businessName}.`, ''];
+  if (L.status === 'renovado') lines.push(`Le confirmamos que su préstamo de ${money(L.principal)} del ${fdate(L.startDate)} quedó *SALDADO* con su reenganche${L.renewedAmount ? ` (saldo de ${money(L.renewedAmount)} pasado al nuevo préstamo)` : ''}. ✅`);
+  else lines.push(`Le confirmamos que su préstamo de ${money(L.principal)} del ${fdate(L.startDate)} está *SALDADO*. No tiene deuda pendiente con nosotros. ✅`);
+  if (paid > 0) lines.push(`Total pagado: ${money(paid)}`);
+  lines.push('', '¡Gracias por cumplir! Cuando necesite, aquí estamos para otro préstamo.');
+  return lines.join('\n');
+}
+
+async function openLoan(id, opts = {}) {
   const snap = await getDoc(doc(db, 'loans', id));
   if (!snap.exists()) return toast('Préstamo no encontrado');
   const L = { id, ...snap.data() };
@@ -607,6 +640,8 @@ async function openLoan(id) {
     ? `${L.mora.type === 'pct' ? L.mora.value + (isC ? '% de la cuota' : '% del capital') : money(L.mora.value)} por día${L.mora.grace ? `, ${L.mora.grace} días de gracia` : ''}` : 'Sin mora';
   const sh = openModal(`
     <h2>${esc(L.clientName)} ${stateBadge} ${active && canRenew ? '<span class="badge done">Puede reenganchar</span>' : ''}</h2>
+    ${opts.fresh ? `<div class="card" style="border-color:var(--green)"><b>✅ ${L.renewedFrom ? 'Reenganche hecho' : 'Préstamo creado'}.</b> Envíale al cliente los detalles${L.renewedFrom ? ' (incluye que el préstamo anterior quedó saldado)' : ''}.
+      <div class="btns"><a class="btn" style="text-align:center;text-decoration:none" target="_blank" href="${waLink(L.clientPhone, loanDetailsMessage(L))}">📲 Enviar detalles por WhatsApp</a></div></div>` : ''}
     <div class="card">
       <div class="row"><span class="mute">Prestado</span><b>${money(L.principal)} · ${fdate(L.startDate)}</b></div>
       <div class="row"><span class="mute">Tipo</span><b>${esc(typeLabel(L))}</b></div>
@@ -648,7 +683,11 @@ async function openLoan(id) {
       <button class="btn" id="pgo">Registrar pago</button>
     </div>` : ''}
     <div class="btns">
-      ${active ? `<a class="btn sec" style="text-align:center;text-decoration:none" target="_blank" id="lrem">Recordar por WhatsApp</a>` : ''}
+      ${active ? `<a class="btn sec" style="text-align:center;text-decoration:none" target="_blank" id="lrem">Recordar semana</a>` : ''}
+      <a class="btn sec" style="text-align:center;text-decoration:none" target="_blank" href="${waLink(L.clientPhone, loanDetailsMessage(L))}">Detalles del préstamo</a>
+    </div>
+    <div class="btns">
+      ${!active && (L.status === 'saldado' || L.status === 'renovado') ? `<a class="btn" style="text-align:center;text-decoration:none" target="_blank" href="${waLink(L.clientPhone, settledMessage(L))}">✅ Enviar constancia de saldo</a>` : ''}
       <button class="btn sec" id="lcontract">Contrato / Pagaré</button>
     </div>
     ${isC ? `<h3>Calendario de cuotas</h3><div class="card">${scheduleTable(L)}</div>` : ''}
@@ -983,9 +1022,13 @@ function showReceipt(p, opts = {}) {
       <button class="btn ${btSupported() ? 'sec' : ''}" id="rimg">📤 Compartir recibo</button>
       <a class="btn sec" style="text-align:center;text-decoration:none" target="_blank" id="rwa" href="${waLink(p.clientPhone, txt)}">WhatsApp</a>
     </div>
+    ${!p.anulado && (p.totalAfter !== undefined ? p.totalAfter <= 0 : false) ? `<div class="card" style="border-color:var(--green)"><b>✅ Préstamo saldado.</b><div class="btns"><a class="btn" style="text-align:center;text-decoration:none" target="_blank" id="rsettle" href="${waLink(p.clientPhone, 'Hola ' + p.clientName + ', le saluda ' + settings.businessName + '. Le confirmamos que su préstamo está *SALDADO*. No tiene deuda pendiente con nosotros. ✅ ¡Gracias por cumplir!')}">📲 Enviar constancia de saldo</a></div></div>` : ''}
     <div class="btns"><button class="btn sec sm" id="rprint">Otra impresora (AirPrint / sistema)</button>${btSupported() ? '<button class="btn sec sm" id="rnew">Cambiar impresora</button>' : ''}</div>
     ${isAdmin() && !p.anulado ? `<div class="btns"><button class="btn warn sm" id="rvoid">Anular este pago</button></div>` : ''}`);
   const $r = s => sh.querySelector(s);
+  if ($r('#rsettle')) getDoc(doc(db, 'loans', p.loanId)).then(s => {
+    if (s.exists() && $r('#rsettle')) $r('#rsettle').href = waLink(p.clientPhone, settledMessage({ id: s.id, ...s.data() }));
+  }).catch(() => {});
   const doBt = async (force) => {
     const b = $r('#rbt'); if (b) { b.disabled = true; b.textContent = 'Imprimiendo…'; }
     try {
@@ -1405,7 +1448,7 @@ function loanForm(c, opts = {}) {
       if (renew) b.update(doc(db, 'loans', renew.id), { status: 'renovado', renewedTo: ref.id, renewedAmount: carried, updatedAt: serverTimestamp() });
       await b.commit();
       if (cash > 0) await cashMove({ type: 'desembolso', amount: cash, uid: me.uid, loanId: ref.id, clientName: c.name, note: (renew ? 'Reenganche' : 'Préstamo nuevo') + (p.fee ? ` (contrato ${money(p.fee)} descontado)` : '') });
-      closeModal(); toast(renew ? 'Reenganche hecho' : 'Préstamo creado'); openLoan(ref.id);
+      closeModal(); toast(renew ? 'Reenganche hecho' : 'Préstamo creado'); openLoan(ref.id, { fresh: true });
     } catch (e) { toast(errMsg(e)); btn.disabled = false; }
   };
 }
